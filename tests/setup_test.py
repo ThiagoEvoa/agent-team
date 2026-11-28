@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
@@ -185,6 +186,36 @@ class SetupTests(unittest.TestCase):
             extra.unlink()
             (dst / 'skill/SKILL.md').unlink()
             self.assertFalse(setup.check_directory(src, dst))
+
+    def test_scoped_compact_board_install_uses_pi_prompt_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agents = root / 'agents'
+            pi = root / 'pi'
+            env = {**os.environ, 'PI_CODING_AGENT_DIR': str(pi)}
+            entries = ('agents/compact-orchestrator.md', 'agents/software-engineer.md',
+                       'skills/software-engineer-workflow', 'prompts/implement-board.md')
+            command = [sys.executable, str(ROOT / 'agents-setup.py'), '--agents-target', str(agents),
+                       '--compact', '--only', *entries]
+            unrelated = pi / 'prompts/custom.md'
+            unrelated.parent.mkdir(parents=True)
+            unrelated.write_text('personal prompt')
+
+            install = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
+            for entry in entries[:3]:
+                self.assertTrue(setup.entries_match(ROOT / 'compact-team' / entry, agents / entry))
+            prompt = pi / entries[3]
+            self.assertEqual(prompt.read_bytes(), (ROOT / 'pi-config' / entries[3]).read_bytes())
+            self.assertEqual(unrelated.read_text(), 'personal prompt')
+            self.assertFalse((pi / 'scripts').exists())
+
+            current = subprocess.run(command + ['--check'], env=env, capture_output=True, text=True)
+            self.assertEqual(current.returncode, 0, current.stdout + current.stderr)
+            prompt.write_text('stale')
+            drift = subprocess.run(command + ['--check'], env=env, capture_output=True, text=True)
+            self.assertEqual(drift.returncode, 1, drift.stdout + drift.stderr)
+            self.assertEqual(prompt.read_text(), 'stale')
 
     def test_unknown_install_selector_fails_before_writes(self):
         with tempfile.TemporaryDirectory() as tmp:

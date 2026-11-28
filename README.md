@@ -255,6 +255,20 @@ Default environment configurations:
 - `SYSTEM.md`: Caveman compression rules and automatic agent trigger maps.
 - `settings.json`: Token compaction, theme, and runtime defaults.
 - `models.json` & `mcp.json`: Model registry and MCP server integration profiles.
+- `prompts/implement-board.md`: Pi command for sequential compact-team delivery from a board.
+
+### Implement board tasks in Pi
+
+Install the command and its compact-team dependencies:
+
+```bash
+./agents-setup.py --compact --only agents/compact-orchestrator.md agents/software-engineer.md skills/software-engineer-workflow prompts/implement-board.md
+./pi-extensions-setup.py --extensions agent-switcher subagent-spawner
+```
+
+Start Pi or run `/reload`, enable spawning with `/subagent on`, and enter `/implement-board <board-url>`. Use a Pi session with access to the board and its repositories.
+
+The command processes one ready card at a time through the compact team's implementation and independent review workflow. A final score below 5/5 pauses the run and asks for direction. A 5/5 allows the coordinator to merge the reviewed PR head once the repository's checks and approvals are satisfied. The run refreshes the board and advances only after the merge is confirmed. See the [compact orchestrator's board workflow](compact-team/agents/compact-orchestrator.md#implement-the-next-ready-card-and-continue-after-merge).
 
 ---
 
@@ -284,7 +298,7 @@ Symlinks repository files directly into target directories for active editing:
 ./pi-extensions-setup.py --symlink
 ```
 
-Installer stages sources before replacement and restores prior destinations if replacement fails. Same-file sources are skipped safely. Helper scripts are repository-owned files recovered from Git history, not links into one user's installation. `pi-config/` presets still require manual merging.
+Installer stages sources before replacement and restores prior destinations if replacement fails. Same-file sources are skipped safely. Helper scripts are repository-owned files recovered from Git history, not links into one user's installation. Manually merge Pi settings, model, MCP, and system prompt presets as needed.
 
 Check installed content without changing files. Exit code `0` means current; `1` means missing, changed, or unreadable entries. Extra resources inside a selected skill count as drift; unrelated installed top-level entries are ignored. Use `--only` for a scoped update, then check the same entries:
 
@@ -299,12 +313,13 @@ Add `--symlink` to the installation command for development mode. A scoped agent
 
 #### `agents-setup.py`
 - `--symlink` / `-s`: Create symbolic links instead of copying.
+- `--compact`: Install or check compact-team agents, skills, and Pi prompt templates.
 - `--user` / `-u <username>`: Explicitly override target user home.
 - `--agents-target <path>`: Custom base directory for `.agents` (default: `~/.agents`).
-- `--pi-agent-target <path>`: Custom base directory for `.pi/agent` (default: `~/.pi/agent`).
+- `--pi-agent-target <path>`: Custom base directory for Pi scripts and prompts. Defaults to `PI_CODING_AGENT_DIR` for the current user when set, otherwise `~/.pi/agent`.
 - `--no-force`: Prevent overwriting existing target files.
 - `--check`: Compare installed content with the repository without writing; exit nonzero on drift or comparison errors.
-- `--only <group/entry> [<group/entry> ...]`: Limit checking or installation to named top-level entries in `agents/`, `skills/`, or `scripts/`.
+- `--only <group/entry> [<group/entry> ...]`: Limit checking or installation to named entries in `agents/`, `skills/`, `scripts/`, or `prompts/` with `--compact`.
 
 #### `pi-extensions-setup.py`
 - `--symlink` / `-s`: Create symbolic links.

@@ -6,6 +6,7 @@ Sets up and wires:
   - agents/  -> ~/.agents/agents/ (or /Users/{user}/.agents/agents/)
   - skills/  -> ~/.agents/skills/ (or /Users/{user}/.agents/skills/)
   - scripts/ -> ~/.agents/scripts/ -> wired into ~/.pi/agent/scripts/
+  - --compact uses compact-team/ agents and skills and adds Pi prompt templates.
 """
 
 import argparse
@@ -131,7 +132,7 @@ def wire_directory(src_dir: Path, dest_dir: Path, force: bool = True) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Wire agents, skills, and scripts to ~/.agents (or /Users/{user}/.agents) and wire scripts into ~/.pi/agent/scripts"
+        description="Install agents, skills, scripts, and optional compact-team Pi prompts"
     )
     parser.add_argument(
         "--user",
@@ -150,13 +151,18 @@ def main() -> None:
         "--pi-agent-target",
         type=Path,
         default=None,
-        help="Target directory for pi agent scripts (default: ~/.pi/agent or /Users/{user}/.pi/agent)",
+        help="Pi agent directory for scripts and prompts (default: PI_CODING_AGENT_DIR or ~/.pi/agent)",
     )
     parser.add_argument(
         "--symlink",
         "-s",
         action="store_true",
-        help="Create symbolic links instead of copying files into ~/.agents",
+        help="Create symbolic links instead of copying files",
+    )
+    parser.add_argument(
+        "--compact",
+        action="store_true",
+        help="Use the compact team's agents and skills and install its Pi prompts",
     )
     parser.add_argument(
         "--no-force",
@@ -169,45 +175,44 @@ def main() -> None:
     )
     parser.add_argument(
         "--only", nargs="+", metavar="GROUP/ENTRY",
-        help="Limit checking or installation to entries such as agents/rust-senior-engineer.md skills/rust-senior-workflow",
+        help="Select top-level agents, skills, scripts, or prompts (prompts require --compact)",
     )
 
     args = parser.parse_args()
     root_dir = Path(__file__).resolve().parent
-
-    selected = None
-    if args.only:
-        selected = {"agents": set(), "skills": set(), "scripts": set()}
-        for selector in args.only:
-            parts = selector.split('/')
-            if (len(parts) != 2 or parts[0] not in selected or parts[1] in ('', '.', '..')
-                    or parts[1].startswith('.DS_Store')
-                    or not (root_dir / parts[0] / parts[1]).exists()):
-                parser.error(f"Unknown top-level source entry: {selector}")
-            selected[parts[0]].add(parts[1])
-
+    team_dir = root_dir / "compact-team" if args.compact else root_dir
     current_user = args.user or getpass.getuser()
     user_home = resolve_user_home(args.user)
     agents_base = args.agents_target or (user_home / ".agents")
-    pi_agent_base = args.pi_agent_target or (user_home / ".pi" / "agent")
+    configured_pi_dir = os.environ.get("PI_CODING_AGENT_DIR") if not args.user else None
+    pi_agent_base = args.pi_agent_target or (Path(configured_pi_dir).expanduser() if configured_pi_dir
+                                            else user_home / ".pi" / "agent")
+
+    targets = {
+        "agents": (team_dir / "agents", agents_base / "agents"),
+        "skills": (team_dir / "skills", agents_base / "skills"),
+        "scripts": (root_dir / "scripts", agents_base / "scripts"),
+    }
+    if args.compact:
+        targets["prompts"] = (root_dir / "pi-config" / "prompts", pi_agent_base / "prompts")
+
+    selected = None
+    if args.only:
+        selected = {name: set() for name in targets}
+        for selector in args.only:
+            group, _, entry = selector.partition('/')
+            if (group not in targets or entry in ('', '.', '..') or '/' in entry
+                    or entry.startswith('.DS_Store') or not (targets[group][0] / entry).exists()):
+                parser.error(f"Unknown top-level source entry: {selector}")
+            selected[group].add(entry)
 
     force = not args.no_force
 
     print(f"{'Checking' if args.check else 'Wiring'} configuration from repo root: {root_dir}")
     print(f"Detected user: {current_user} -> Home: {user_home}")
 
-    # 1. Place agents/ into ~/.agents/agents/
-    # 2. Place skills/ into ~/.agents/skills/
-    # 3. Place scripts/ into ~/.agents/scripts/
-    # 4. Wire ~/.agents/scripts/ into ~/.pi/agent/scripts/
-    targets = [
-        ("agents", root_dir / "agents", agents_base / "agents"),
-        ("skills", root_dir / "skills", agents_base / "skills"),
-        ("scripts", root_dir / "scripts", agents_base / "scripts"),
-    ]
-
     all_ok = True
-    for name, src, dest in targets:
+    for name, (src, dest) in targets.items():
         entries = selected[name] if selected is not None else None
         if entries == set():
             continue
@@ -233,7 +238,7 @@ def main() -> None:
 
     if all_ok:
         print("\n✅ Selected installation is current." if args.check else
-              "\n✅ All selected agents, skills, and scripts successfully wired.")
+              "\n✅ All selected entries successfully installed.")
     else:
         print("\n⚠️  Installation has drift or could not be checked." if args.check else
               "\n⚠️  Setup completed with errors.", file=sys.stderr)
