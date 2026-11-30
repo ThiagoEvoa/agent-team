@@ -20,7 +20,7 @@ Honor an explicit stack choice for new work. For existing code, inspect the affe
 | Evidence in the affected component | Core contract reference |
 |---|---|
 | `go.mod`, `go.work`, Go sources | [Go packages/errors](references/go.md); add HTTP, persistence, or concurrency guidance only when affected |
-| `Cargo.toml`, Rust crate/workspace sources | [Rust ownership/modules](references/rust.md); add HTTP or async guidance only when affected |
+| `Cargo.toml`, Rust crate/workspace sources, or a new Rust project | [Rust ownership/modules](references/rust.md); add [desktop app guidance](references/rust-desktop.md) when work affects the GUI, desktop integration, or packaging of a Rust app. Add HTTP or async guidance only when affected |
 | Plain Dart package | [Dart language/packages](references/dart.md) |
 | Android Gradle plugin, Android manifest, Kotlin/Java Android sources, Compose or Views | [Native Android contracts](references/android.md) |
 | iOS Xcode app target, Swift/Objective-C iOS sources, SwiftUI or UIKit | [Native iOS contracts](references/ios.md) |
