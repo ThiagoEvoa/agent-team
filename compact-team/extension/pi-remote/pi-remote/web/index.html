@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="dark">
+  <title>Pi Remote</title>
+  <link rel="stylesheet" href="/xterm.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div><h1>Pi Remote</h1><p id="status" role="status">Connecting…</p></div>
+    <button id="control" disabled>Take control</button>
+  </header>
+  <main>
+    <section id="notice" hidden>
+      <h2 id="notice-title"></h2>
+      <p id="notice-detail"></p>
+      <button id="retry" hidden>Try again</button>
+    </section>
+    <div id="view" aria-label="Pi terminal"><div id="terminal"></div></div>
+  </main>
+  <footer>
+    <div id="keys" aria-label="Terminal keys">
+      <button data-key="Escape" disabled>Esc</button>
+      <button data-key="Tab" disabled>Tab</button>
+      <button data-key="ArrowLeft" aria-label="Left arrow" disabled>←</button>
+      <button data-key="ArrowUp" aria-label="Up arrow" disabled>↑</button>
+      <button data-key="ArrowDown" aria-label="Down arrow" disabled>↓</button>
+      <button data-key="ArrowRight" aria-label="Right arrow" disabled>→</button>
+      <button data-key="Shift+Enter" disabled>New line</button>
+      <button data-key="Alt+Enter" disabled>Queue</button>
+      <button data-key="Enter" disabled>Enter</button>
+      <button data-key="Ctrl+C" disabled>Ctrl+C</button>
+    </div>
+    <form id="composer">
+      <textarea id="draft" rows="2" placeholder="Type or paste into Pi" aria-label="Text to send to Pi" disabled></textarea>
+      <button id="insert" type="button" disabled>Insert</button>
+      <button id="submit" type="submit" disabled>Send</button>
+    </form>
+  </footer>
+</body>
+</html>

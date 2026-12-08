@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -126,6 +127,75 @@ class SetupTests(unittest.TestCase):
                             if store:
                                 self.assertTrue((root / 'agents/extension' / filename).is_file())
                         self.assertEqual(sorted(p.name for p in target.iterdir()), ['tts', 'tts.ts'])
+
+    def test_pi_remote_selected_install_keeps_runtime_together_in_all_modes(self):
+        for links in (False, True):
+            for store in (False, True):
+                with self.subTest(links=links, store=store), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    source = root / 'source'
+                    relative = Path('compact-team/extension/pi-remote')
+                    shutil.copytree(ROOT / relative, source / relative, ignore=shutil.ignore_patterns('node_modules'))
+                    target = root / 'pi'
+                    canonical = root / 'agents/extension' if store else None
+
+                    def install_dependencies(command, *, cwd, check, timeout):
+                        self.assertEqual(command[:3], ['/test/npm', 'ci', '--omit=dev'])
+                        self.assertIn('--ignore-scripts', command)
+                        self.assertTrue(check)
+                        self.assertTrue((cwd / 'package-lock.json').is_file())
+                        assets = cwd / 'node_modules/@xterm/xterm/lib'
+                        assets.mkdir(parents=True)
+                        (assets / 'xterm.mjs').write_text('test asset')
+
+                    with patch.object(extensions.shutil, 'which', return_value='/test/npm'), \
+                         patch.object(extensions.subprocess, 'run', side_effect=install_dependencies) as npm:
+                        self.assertTrue(extensions.setup_extensions(source, target, ['pi-remote'], canonical, links))
+                        npm.assert_called_once()
+                        self.assertTrue(extensions.setup_extensions(source, target, ['pi-remote'], canonical, links, False))
+                        npm.assert_called_once()
+
+                    self.assertTrue((target / 'pi-remote.ts').is_file())
+                    self.assertTrue((target / 'pi-remote/web/app.js').is_file())
+                    self.assertTrue((target / 'pi-remote/node_modules/@xterm/xterm/lib/xterm.mjs').is_file())
+                    self.assertEqual((target / 'pi-remote.ts').is_symlink(), links or store)
+                    self.assertEqual((target / 'pi-remote').is_symlink(), links or store)
+                    self.assertEqual((source / relative / 'pi-remote/node_modules').exists(), links)
+
+    def test_pi_remote_failed_dependencies_leave_existing_install_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            entry = target / 'pi-remote.ts'
+            runtime = target / 'pi-remote'
+            runtime.mkdir()
+            entry.write_text('installed entry')
+            (runtime / 'server.ts').write_text('installed runtime')
+            with patch.object(extensions.shutil, 'which', return_value='/test/npm'), \
+                 patch.object(extensions.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'npm')):
+                self.assertFalse(extensions.setup_extensions(ROOT, target, ['pi-remote']))
+            self.assertEqual(entry.read_text(), 'installed entry')
+            self.assertEqual((runtime / 'server.ts').read_text(), 'installed runtime')
+
+    def test_extension_bundle_rolls_back_if_entry_replacement_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, target = root / 'source', root / 'target'
+            for parent, value in ((source, 'new'), (target, 'existing')):
+                (parent / 'support').mkdir(parents=True)
+                (parent / 'support/runtime.ts').write_text(value)
+                (parent / 'entry.ts').write_text(value)
+            rename = Path.rename
+
+            def fail_entry(path, destination):
+                if path.name == 'new' and destination == target / 'entry.ts':
+                    raise OSError('entry replacement failed')
+                return rename(path, destination)
+
+            files = [(source / name, target / name) for name in ('support', 'entry.ts')]
+            with patch.object(Path, 'rename', fail_entry):
+                self.assertFalse(extensions.place_extensions(files, False, True))
+            self.assertEqual((target / 'support/runtime.ts').read_text(), 'existing')
+            self.assertEqual((target / 'entry.ts').read_text(), 'existing')
 
     def test_recovered_scripts_compile(self):
         for path in (ROOT / 'scripts').glob('*.py'):

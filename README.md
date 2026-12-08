@@ -10,7 +10,7 @@ Complete multi-agent development ecosystem for the `pi` coding assistant. Integr
 agent-team/
 ├── agents/                  # Specialized agent role definitions (Markdown)
 ├── skills/                  # Procedural workflows, playbooks, and templates
-├── compact-team/            # Independent two-role bundle with on-demand references
+├── compact-team/            # Independent two-role bundle, references, and optional Pi Remote extension
 ├── scripts/                 # Automation helper scripts for agent loops & extraction
 ├── extension/               # TypeScript extensions for pi agent runtime
 ├── pi-config/               # Baseline pi settings, MCP configs, models, and SYSTEM prompt
@@ -128,6 +128,18 @@ TypeScript runtime modules providing UI enhancements and subagent coordination:
 - `stt-extension/stt.ts`: Local macOS speech-to-text using AVAudioEngine and whisper.cpp.
 - `tts-extension/tts.ts`: Optional final-answer speech through a separately configured Ollama speech model, with macOS playback.
 - `pdf-img-ocr/pdf-img-ocr.ts`: PNG, JPEG, and PDF OCR through Pi's selected Ollama vision model.
+
+#### Pi Remote for compact-team
+
+Pi Remote shares the live Pi terminal with your phone over your Tailscale network. Install it explicitly on the Mac that runs Pi 1.8.0. The installer uses npm to fetch its locked runtime dependencies.
+
+```bash
+./pi-extensions-setup.py --extensions pi-remote
+```
+
+Start Pi with `pi` as usual, or run `/reload` in an open session after installation. Run `/pi-remote` to open a one-time link and QR code on the Mac. Open the link on your Tailscale-connected phone, tap **Take control**, and bookmark the page for reconnecting while sharing is active. Run `/pi-remote stop` to disconnect the phone and keep the local session open.
+
+The host and phone need access to the same tailnet, with MagicDNS and HTTPS Certificates enabled. Pi Remote uses private Tailscale Serve on port 8443 while sharing. See the [Pi Remote guide](compact-team/extension/pi-remote/pi-remote/README.md) for pairing, device revocation, and terminal compatibility.
 
 #### Agent Selection
 
@@ -268,7 +280,7 @@ Install the command and its compact-team dependencies:
 
 Start Pi or run `/reload`, enable spawning with `/subagent on`, and enter `/implement-board <board-url>`. Use a Pi session with access to the board and its repositories.
 
-The command processes one ready card at a time through the compact team's implementation and independent review workflow. A final score below 5/5 pauses the run and asks for direction. A 5/5 allows the coordinator to merge the reviewed PR head once the repository's checks and approvals are satisfied. The run refreshes the board and advances only after the merge is confirmed. See the [compact orchestrator's board workflow](compact-team/agents/compact-orchestrator.md#implement-the-next-ready-card-and-continue-after-merge).
+The command processes one ready card at a time. A fresh `software-engineer` handles implementation and a separate fresh `software-engineer` handles independent PR review, both with high thinking. Any review score below 5/5 pauses the run for your direction before corrections or another card. A 5/5 allows the coordinator to merge the reviewed PR head once the repository's checks and approvals are satisfied. The run refreshes the board and advances only after the merge is confirmed. See the [compact orchestrator's board workflow](compact-team/agents/compact-orchestrator.md#implement-the-next-ready-card-and-continue-after-merge).
 
 ---
 
@@ -288,7 +300,7 @@ Install selected extensions only:
 ./pi-extensions-setup.py --extensions custom-tui notes stt tts
 ```
 
-Omit `--extensions` to install all extensions, including TTS (disabled until `/tts on`). Use `--store-in-agents` for extension files stored canonically under `~/.agents/extension/` and symlinked into Pi.
+Omit `--extensions` to install the standard extensions, including TTS (disabled until `/tts on`). Select `--extensions pi-remote` explicitly to install the optional macOS phone-access extension. Use `--store-in-agents` to store extension files under `~/.agents/extension/` and symlink them into Pi.
 
 ### Symlink / Development Mode
 Symlinks repository files directly into target directories for active editing:
@@ -327,7 +339,8 @@ Add `--symlink` to the installation command for development mode. A scoped agent
 - `--target-dir <path>`: Custom destination directory for pi extensions (default: `~/.pi/agent/extensions`).
 - `--agents-target <path>`: Custom base directory for `.agents` (default: `~/.agents`).
 - `--no-force`: Prevent overwriting existing target files.
-- `--extensions <name> [<name> ...]`: Install selected extensions; default installs all. Choices: `custom-tui`, `agent-switcher`, `subagent-spawner`, `notes`, `pdf-img-ocr`, `stt`, `tts`.
+- `--extensions <name> [<name> ...]` selects from `custom-tui`, `agent-switcher`, `subagent-spawner`, `notes`, `pdf-img-ocr`, `stt`, `tts`, and `pi-remote`. Pi Remote is opt-in.
 
 STT assets install under `<target-dir>/stt/`; this matches recorder path used by `stt.ts`.
 TTS installs `<target-dir>/tts.ts`, `<target-dir>/tts/core.ts`, and `<target-dir>/tts/README.md`. No speech settings or models are installed or overwritten.
+Pi Remote installs `<target-dir>/pi-remote.ts` and `<target-dir>/pi-remote/`, which contains its browser assets and dependencies. With `--symlink`, npm dependencies are installed beside the source in the checkout.

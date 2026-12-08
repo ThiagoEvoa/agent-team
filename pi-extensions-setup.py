@@ -16,8 +16,10 @@ import argparse
 import getpass
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 from typing import Optional
 from pathlib import Path
 
@@ -44,7 +46,12 @@ EXTENSION_FILES = {
         ("extension/stt-extension/stt/recorder.swift", "stt/recorder.swift"),
         ("extension/stt-extension/stt/macos-recorder", "stt/macos-recorder"),
     ],
+    "pi-remote": [
+        ("compact-team/extension/pi-remote/pi-remote", "pi-remote"),
+        ("compact-team/extension/pi-remote/pi-remote.ts", "pi-remote.ts"),
+    ],
 }
+DEFAULT_EXTENSIONS = [name for name in EXTENSION_FILES if name != "pi-remote"]
 
 DEFAULT_PI_DIR = Path.home() / ".pi" / "agent" / "extensions"
 DEFAULT_AGENTS_DIR = Path.home() / ".agents"
@@ -66,35 +73,102 @@ def resolve_user_home(username: Optional[str]) -> Path:
 
 
 def link_or_copy(src_path: Path, dest_path: Path, use_symlinks: bool = False, force: bool = True) -> bool:
-    """Validate and stage before replacing an extension; preserve installed files on failure."""
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    return place_extensions([(src_path, dest_path)], use_symlinks, force)
+
+
+def place_extensions(entries: list[tuple[Path, Path]], use_symlinks: bool, force: bool) -> bool:
+    """Stage all entries before replacement and restore earlier entries if placement fails."""
+    def exists(path: Path) -> bool:
+        return path.exists() or path.is_symlink()
+
     try:
-        source = src_path.resolve(strict=True)
-        if dest_path.exists() and os.path.samefile(source, dest_path):
-            print(f"⏭️ Already wired: {dest_path}")
-            return True
-        if (dest_path.exists() or dest_path.is_symlink()) and not force:
-            print(f"⚠️ Skipping {dest_path}: already exists")
-            return True
-        with tempfile.TemporaryDirectory(prefix=".extension-setup-", dir=dest_path.parent) as tmp:
-            staged, backup = Path(tmp) / "new", Path(tmp) / "old"
-            if use_symlinks:
-                staged.symlink_to(source)
-            else:
-                shutil.copy2(source, staged)
-            had_target = dest_path.exists() or dest_path.is_symlink()
-            if had_target:
-                dest_path.rename(backup)
+        with ExitStack() as staging:
+            changes = []
+            for src_path, dest_path in entries:
+                source = src_path.resolve(strict=True)
+                if dest_path.exists() and os.path.samefile(source, dest_path):
+                    print(f"⏭️ Already wired: {dest_path}")
+                    continue
+                if exists(dest_path) and not force:
+                    print(f"⚠️ Skipping {dest_path}: already exists")
+                    continue
+                dest_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = Path(staging.enter_context(tempfile.TemporaryDirectory(
+                    prefix=".extension-setup-", dir=dest_path.parent,
+                )))
+                staged, backup = tmp / "new", tmp / "old"
+                if use_symlinks:
+                    staged.symlink_to(source)
+                elif source.is_dir():
+                    shutil.copytree(source, staged, symlinks=True)
+                else:
+                    shutil.copy2(source, staged)
+                changes.append((src_path, dest_path, staged, backup))
+
+            placed = []
             try:
-                staged.rename(dest_path)
+                for src_path, dest_path, staged, backup in changes:
+                    if exists(dest_path):
+                        dest_path.rename(backup)
+                    placed.append((dest_path, staged, backup))
+                    staged.rename(dest_path)
             except Exception:
-                if had_target:
-                    backup.rename(dest_path)
+                for installed_path, staged, backup in reversed(placed):
+                    if exists(installed_path):
+                        installed_path.rename(staged)
+                    if exists(backup):
+                        backup.rename(installed_path)
                 raise
-        print(f"{'🔗 Linked' if use_symlinks else '📋 Copied'}: {src_path} -> {dest_path}")
+            for src_path, dest_path, _, _ in changes:
+                print(f"{'🔗 Linked' if use_symlinks else '📋 Copied'}: {src_path} -> {dest_path}")
         return True
     except Exception as error:
         print(f"❌ Failed placing {src_path} -> {dest_path}: {error}", file=sys.stderr)
+        return False
+
+
+def setup_pi_remote(
+    source_root: Path,
+    target_dir: Path,
+    agents_store_dir: Optional[Path],
+    use_symlinks: bool,
+    force: bool,
+) -> bool:
+    package_info, entry_info = EXTENSION_FILES["pi-remote"]
+    package, entry = (source_root / package_info[0], source_root / entry_info[0])
+    names = (package_info[1], entry_info[1])
+    install_dir = agents_store_dir or target_dir
+    destinations = [parent / name for parent in {install_dir, target_dir} for name in names]
+    if not force and any(path.exists() or path.is_symlink() for path in destinations):
+        print("⚠️ Skipping pi-remote: an existing installation was found")
+        return True
+
+    npm = shutil.which("npm")
+    if not npm:
+        print("❌ Pi Remote requires Node.js and npm on PATH.", file=sys.stderr)
+        return False
+
+    try:
+        entry = entry.resolve(strict=True)
+        with tempfile.TemporaryDirectory(prefix=".pi-remote-deps-") as temp_dir:
+            prepared = Path(temp_dir) / "pi-remote"
+            shutil.copytree(package, prepared, ignore=shutil.ignore_patterns("node_modules", ".DS_Store"))
+            subprocess.run(
+                [npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
+                cwd=prepared, check=True, timeout=180,
+            )
+            if use_symlinks:
+                # Pi resolves linked imports in the checkout, so dependencies live beside the source.
+                if not link_or_copy(prepared / "node_modules", package / "node_modules"):
+                    return False
+            files = [(package if use_symlinks else prepared, install_dir / names[0]), (entry, install_dir / names[1])]
+            if not place_extensions(files, use_symlinks, force):
+                return False
+            if agents_store_dir and install_dir != target_dir:
+                return place_extensions([(install_dir / name, target_dir / name) for name in names], True, force)
+            return True
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"❌ Failed preparing Pi Remote: {error}", file=sys.stderr)
         return False
 
 
@@ -106,7 +180,8 @@ def setup_extensions(
     use_symlinks: bool = False,
     force: bool = True,
 ) -> bool:
-    success = True
+    selected = [name for name in extensions if name != "pi-remote"]
+    success = "pi-remote" not in extensions or setup_pi_remote(source_root, target_dir, agents_store_dir, use_symlinks, force)
     target_dir.mkdir(parents=True, exist_ok=True)
 
     if agents_store_dir:
@@ -115,7 +190,7 @@ def setup_extensions(
         print(f"🔌 Wiring pi agent extensions in: {target_dir}")
         agents_store_dir.mkdir(parents=True, exist_ok=True)
 
-        for extension in extensions:
+        for extension in selected:
             for src_rel, filename in EXTENSION_FILES[extension]:
                 src_path = source_root / src_rel
                 agent_ext_dest = agents_store_dir / filename
@@ -140,7 +215,7 @@ def setup_extensions(
     else:
         # Standard direct mode
         print(f"Target extensions directory: {target_dir}")
-        for extension in extensions:
+        for extension in selected:
             for src_rel, target_filename in EXTENSION_FILES[extension]:
                 src_path = source_root / src_rel
                 dest_path = target_dir / target_filename
@@ -202,11 +277,11 @@ def main() -> None:
         nargs="+",
         choices=EXTENSION_FILES.keys(),
         metavar="EXTENSION",
-        help="Install only selected extensions (default: all). Choices: " + ", ".join(EXTENSION_FILES),
+        help="Install selected extensions (default: standard extensions). Pi Remote is opt-in. Choices: " + ", ".join(EXTENSION_FILES),
     )
 
     args = parser.parse_args()
-    selected_extensions = args.extensions or list(EXTENSION_FILES)
+    selected_extensions = args.extensions or DEFAULT_EXTENSIONS
     source_root = Path(__file__).resolve().parent
 
     current_user = args.user or getpass.getuser()
