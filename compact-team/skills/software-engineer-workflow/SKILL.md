@@ -61,8 +61,10 @@ Add operation references at their actual decision points:
 | Decision or deliverable | Load only the applicable guidance |
 |---|---|
 | Module/API boundary, interface alternatives, mutable-state ownership, or structural refactoring | [Module design](references/design.md) |
+| Explore a design question with disposable code before deciding on production changes | [Prototype workflow](references/prototype.md) |
 | Clarify business terms or update `CONTEXT.md` | [Domain language](references/domain-language.md) |
 | Record a lasting architecture trade-off | [ADR recording](references/architecture-decisions.md) |
+| Save requested or reusable technical findings as a sourced repository note | [Research artifact mode](references/research-artifact.md) |
 | Write/change tests or choose test doubles | [Behavioral testing](references/testing.md) |
 | Run language/framework checks | Affected stack only: [Android](references/android-validation.md), [iOS](references/ios-validation.md), [Go](references/go-validation.md), [Rust](references/rust-validation.md), [Dart/Flutter](references/dart-validation.md), [Web](references/web-validation.md), or [Firebase](references/firebase-validation.md) |
 | Native mobile device interaction, runtime QA, or profiling | Affected platform's [Android](references/android-validation.md) or [iOS](references/ios-validation.md) validation guidance |
@@ -76,6 +78,7 @@ Add operation references at their actual decision points:
 | Select, run, or interpret security scanners | [Security scanning](references/security-scanning.md) |
 | Requested systemic structural investigation | [Architecture audit](references/architecture-audit.md) |
 | Failure, crash, performance regression, or unexpected behavior | [Diagnosis loop](references/diagnosis.md), plus affected runtime contracts |
+| Resolve an existing Git merge, rebase, or cherry-pick conflict | [Merge-conflict guidance](references/merge-conflicts.md) |
 | Code review or substantive self-review | [Review procedure](references/review.md); add [Go](references/go-review.md) or [Rust](references/rust-review.md) review contracts only for those languages |
 | Execute or interpret mutation checks | [Mutation testing](references/mutation-testing.md) |
 | Prepare/update a PR description or PR handoff | [PR standards](references/pr-standards.md) |

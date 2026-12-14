@@ -152,4 +152,4 @@ Use semantic task routing, not raw keyword presence. Always select **one primary
 
 ### Subagent delegation
 
-Choose child persona semantically, then pass exact filename stem as required `agent` to `spawnSubagent`. No keyword inference. Missing or invalid personas fail before child launch.
+Choose child persona semantically, then pass its exact filename stem as required `agent` to `startSubagent` for monitored work. Use its run ID with `subagentStatus`, `subagentWait`, and `subagentCancel`; `spawnSubagent` remains a blocking compatibility tool. No keyword inference. Missing or invalid personas fail before child launch.

@@ -20,6 +20,43 @@ type SpawnArgs = {
 	wrapUpMs?: number;
 };
 
+type ManagedRun = {
+	id: string;
+	controller: AbortController;
+	startedAt: number;
+	state: "running" | "stopping" | "exited";
+	latestUpdate?: ReturnType<typeof toTextResult>;
+	result?: ReturnType<typeof toTextResult>;
+	done: Promise<ReturnType<typeof toTextResult>>;
+};
+
+const MAX_ASSIGNMENT_MS = 30 * 60 * 1000;
+const MAX_MANAGED_RUNS = 20;
+
+function renderManagedRun(run: ManagedRun, includeResult = false) {
+	const elapsedMs = Date.now() - run.startedAt;
+	const checkpointPath = run.latestUpdate?.details.checkpointPath;
+	const checkpoint = typeof checkpointPath === "string" ? readRecoveryFile(checkpointPath, 8000) : undefined;
+	const checkpointModifiedAt = typeof checkpointPath === "string" ? (() => {
+		try { return fs.statSync(checkpointPath).mtimeMs; } catch { return null; }
+	})() : null;
+	const resultText = includeResult && run.result ? run.result.content.map((item) => item.type === "text" ? item.text : "").filter(Boolean).join("\n") : "";
+	return toTextResult(
+		`Subagent ${run.id}: ${run.state}; elapsed ${Math.floor(elapsedMs / 1000)}s.` +
+		(run.state === "running" ? " Use subagentWait or subagentStatus to check it." : "") +
+		(resultText ? `\n\n${resultText}` : ""),
+		{
+			runId: run.id,
+			state: run.state,
+			elapsedMs,
+			latestActivity: run.latestUpdate?.details ?? null,
+			...(checkpoint ? { checkpoint: checkpoint.text, checkpointTruncated: checkpoint.truncated } : {}),
+			checkpointModifiedAt,
+			...(includeResult && run.result ? { result: run.result } : {}),
+		},
+	);
+}
+
 type ModelLike = {
 	id?: string;
 	name?: string;
@@ -328,7 +365,7 @@ async function runSubagent(
 		});
 	}
 
-	const timeoutMs = Math.min(clampPositiveInt(args.timeoutMs, 120_000), 2_147_483_647);
+	const timeoutMs = Math.min(clampPositiveInt(args.timeoutMs, MAX_ASSIGNMENT_MS), MAX_ASSIGNMENT_MS);
 	const maxOutputChars = clampPositiveInt(args.maxOutputChars, 20_000);
 	const progressIntervalMs = Math.min(60_000, Math.max(1_000, clampPositiveInt(args.progressIntervalMs, 10_000)));
 	const cwd = typeof ctx.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
@@ -402,8 +439,8 @@ async function runSubagent(
 	const handoffPath = path.join(scratchDir, "handoff.md");
 	const recoveryInstructions = recoverHandoff ? [
 		"\n## Assignment recovery",
-		`Initialize the checkpoint at ${checkpointPath} after loading required workflow instructions and before long-running work. Record the assignment, known state, and next action.`,
-		"Update the checkpoint after meaningful steps. Record pending external changes before attempting them and the observed outcome afterward.",
+		`Initialize the checkpoint at ${checkpointPath} after loading required workflow instructions and before long-running work. Record the assignment, task/card state, workspace, branch/base/revision, PR/head if present, completed and remaining criteria, checks, and next action.`,
+		"Update the checkpoint after each meaningful step and every five minutes when not blocked in a model or tool call. Record pending external changes before attempting them and the observed outcome afterward.",
 		`Save the final report to ${handoffPath} before replying. Include completed work, exact revisions and checks when relevant, and any unfinished work or blockers. Keep the reply concise.`,
 		"Write both scratch files atomically when supported. Use these spawner-supplied paths for this assignment. Keep credentials and sensitive logs out of both files.",
 	].join("\n") : "";
@@ -601,6 +638,26 @@ async function runSubagent(
 
 export default function subagentSpawnerExtension(pi: ExtensionAPI) {
 	let subagentEnabled = false;
+	const managedRuns = new Map<string, ManagedRun>();
+	const pruneManagedRuns = () => {
+		for (const [id, run] of managedRuns) {
+			if (run.state === "exited" && managedRuns.size > MAX_MANAGED_RUNS) managedRuns.delete(id);
+		}
+	};
+	const resolveDispatchDefaults = (ctx: ExtensionContext): DispatchDefaults => {
+		const model = (ctx.model && (ctx.model as unknown as ModelLike).provider && (ctx.model as unknown as ModelLike).id)
+			? String((ctx.model as unknown as ModelLike).id)
+			: undefined;
+		const provider = (ctx.model && (ctx.model as unknown as ModelLike).provider)
+			? String((ctx.model as unknown as ModelLike).provider)
+			: undefined;
+		return {
+			model,
+			provider,
+			thinking: (ctx.thinkingLevel as ThinkingLevel | undefined) ?? undefined,
+			tools: pi.getActiveTools().filter((name) => !["spawnSubagent", "startSubagent", "subagentStatus", "subagentWait", "subagentCancel"].includes(name)),
+		};
+	};
 
 	pi.on("session_start", async (_event, ctx) => {
 		try {
@@ -682,7 +739,7 @@ export default function subagentSpawnerExtension(pi: ExtensionAPI) {
 				},
 				timeoutMs: {
 					type: "number",
-					description: "Hard execution timeout in milliseconds (fallback 120000, maximum 2147483647). Set explicitly for the task and model speed; expiration terminates the child, not just the wait.",
+					description: "Hard execution timeout in milliseconds (default and maximum 1800000 / 30 minutes). Expiration terminates the child, not just the wait.",
 				},
 				maxOutputChars: {
 					type: "number",
@@ -690,16 +747,16 @@ export default function subagentSpawnerExtension(pi: ExtensionAPI) {
 				},
 				progressIntervalMs: {
 					type: "number",
-					description: "Process activity update interval in milliseconds (default 10000, clamped to 1000–60000). Does not extend the execution timeout or create a background job.",
+					description: "Process activity update interval in milliseconds (default 10000, clamped to 1000–60000). Does not extend the execution timeout.",
 				},
-			},
-			recoverHandoff: {
-				type: "boolean",
-				description: "Enable for long assignments. Supplies private scratch paths for an initial checkpoint and final handoff, recovers saved evidence after exit if needed, and sends a wrap-up message before the hard timeout.",
-			},
-			wrapUpMs: {
-				type: "number",
-				description: "Optional lead time in milliseconds for the wrap-up message with recoverHandoff enabled. Defaults to 20% of timeoutMs, capped at five minutes. The hard timeout still applies.",
+				recoverHandoff: {
+					type: "boolean",
+					description: "Enable checkpoint/final handoff recovery. Managed runs always enable this.",
+				},
+				wrapUpMs: {
+					type: "number",
+					description: "Optional lead time in milliseconds for the wrap-up message with recovery enabled. Defaults to 20% of timeoutMs, capped at five minutes.",
+				},
 			},
 		},
 		async execute(
@@ -715,6 +772,9 @@ export default function subagentSpawnerExtension(pi: ExtensionAPI) {
 					{ ok: false, disabled: true },
 				);
 			}
+			if ([...managedRuns.values()].some((run) => run.state !== "exited")) {
+				return toTextResult("A managed subagent is already active. Check or stop it before starting another.", { ok: false, error: "active_run_exists" });
+			}
 
 			const model = (ctx.model && (ctx.model as unknown as ModelLike).provider && (ctx.model as unknown as ModelLike).id)
 				? String((ctx.model as unknown as ModelLike).id)
@@ -723,13 +783,114 @@ export default function subagentSpawnerExtension(pi: ExtensionAPI) {
 				? String((ctx.model as unknown as ModelLike).provider)
 				: undefined;
 			const thinking = (ctx.thinkingLevel as ThinkingLevel | undefined) ?? undefined;
-			const tools = pi.getActiveTools().filter((name) => name !== "spawnSubagent");
+			const tools = pi.getActiveTools().filter((name) => !["spawnSubagent", "startSubagent", "subagentStatus", "subagentWait", "subagentCancel"].includes(name));
 			return runSubagent(params, signal, ctx, {
 				model,
 				provider,
 				thinking,
 				tools,
 			}, onUpdate);
+		},
+	});
+
+	const assignmentProperties = {
+		prompt: { type: "string", description: "Instruction sent to the child Pi agent." },
+		model: { type: "string", description: "Optional model ID/pattern for the child agent." },
+		provider: { type: "string", description: "Optional provider for the child agent." },
+		thinking: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
+		tools: { type: "array", items: { type: "string" }, description: "Optional child tool allowlist." },
+		agent: { type: "string", description: "Required explicit agent filename stem." },
+		timeoutMs: { type: "number", description: "Hard child execution timeout, capped at 1800000 ms (30 minutes)." },
+		maxOutputChars: { type: "number", description: "Optional output cap (default 20000 chars)." },
+		progressIntervalMs: { type: "number", description: "Process activity update interval in milliseconds." },
+		recoverHandoff: { type: "boolean", description: "Enable checkpoint and final handoff recovery." },
+		wrapUpMs: { type: "number", description: "Optional lead time for the recovery wrap-up message." },
+	};
+	const checkEnabled = () => subagentEnabled;
+	const registerManagedTool = (tool: unknown) => (pi.registerTool as (value: unknown) => unknown)(tool);
+
+	registerManagedTool({
+		name: "startSubagent",
+		label: "Start Subagent",
+		description: "Start one managed child assignment and return immediately with a run ID. Use subagentStatus/subagentWait to monitor its checkpoint and state; subagentCancel stops it. One active child at a time; 30-minute hard cap.",
+		promptSnippet: "Start a managed child Pi subagent and monitor it by run ID",
+		parameters: { type: "object", required: ["prompt", "agent"], properties: assignmentProperties },
+		async execute(_toolCallId: string, params: SpawnArgs, signal: AbortSignal | undefined, _onUpdate: AgentToolUpdateCallback | undefined, ctx: ExtensionContext) {
+			if (!checkEnabled()) return toTextResult("Subagent execution is disabled. Use `/subagent on` in interactive mode to enable it.", { ok: false, disabled: true });
+			if ([...managedRuns.values()].some((run) => run.state !== "exited")) return toTextResult("A managed subagent is already active. Check or stop it before starting another.", { ok: false, error: "active_run_exists" });
+			if (typeof params.prompt !== "string" || !params.prompt.trim()) return toTextResult("`prompt` must be a non-empty string.", { ok: false, error: "invalid_prompt" });
+			if (!resolveAgentForTask(params.agent)) return toTextResult("Supply an explicit valid agent filename stem.", { ok: false, error: "invalid_agent" });
+			if (signal?.aborted) return toTextResult("Subagent start was cancelled before launch.", { ok: false, aborted: true });
+			const id = randomUUID();
+			const controller = new AbortController();
+			const relayAbort = () => controller.abort();
+			signal?.addEventListener("abort", relayAbort, { once: true });
+			const run: ManagedRun = { id, controller, startedAt: Date.now(), state: "running", done: Promise.resolve(toTextResult("Starting")) };
+			const done = runSubagent({ ...params, recoverHandoff: true }, controller.signal, ctx, resolveDispatchDefaults(ctx), (update) => {
+				run.latestUpdate = update;
+				if (update.details.state === "stopping") run.state = "stopping";
+			});
+			run.done = done.then((result) => {
+				run.result = result;
+				run.state = "exited";
+				signal?.removeEventListener("abort", relayAbort);
+				pruneManagedRuns();
+				return result;
+			}, (error) => {
+				const failure = toTextResult(`Subagent failed: ${error instanceof Error ? error.message : String(error)}`, { ok: false, state: "exited" });
+				run.result = failure;
+				run.state = "exited";
+				signal?.removeEventListener("abort", relayAbort);
+				pruneManagedRuns();
+				return failure;
+			});
+			managedRuns.set(id, run);
+			return toTextResult(`Started ${params.agent} as managed run ${id}. Check its status or wait for completion before starting another child.`, { runId: id, state: "running", timeoutMs: Math.min(clampPositiveInt(params.timeoutMs, MAX_ASSIGNMENT_MS), MAX_ASSIGNMENT_MS) });
+		},
+	});
+
+	registerManagedTool({
+		name: "subagentStatus",
+		label: "Subagent Status",
+		description: "Read the current state, recent process activity, and latest saved checkpoint for a managed child run.",
+		parameters: { type: "object", required: ["runId"], properties: { runId: { type: "string" } } },
+		execute(_toolCallId: string, params: { runId: string }) {
+			const run = managedRuns.get(params.runId);
+			return run ? renderManagedRun(run, true) : toTextResult("Unknown or expired subagent run ID.", { ok: false, error: "unknown_run" });
+		},
+	});
+
+	registerManagedTool({
+		name: "subagentWait",
+		label: "Wait for Subagent",
+		description: "Wait up to 60 seconds for a managed child run to finish, then return its latest state and checkpoint. Repeat bounded waits as needed.",
+		parameters: { type: "object", required: ["runId"], properties: { runId: { type: "string" }, waitMs: { type: "number", description: "Wait duration, capped at 60000 ms." } } },
+		async execute(_toolCallId: string, params: { runId: string; waitMs?: number }) {
+			const run = managedRuns.get(params.runId);
+			if (!run) return toTextResult("Unknown or expired subagent run ID.", { ok: false, error: "unknown_run" });
+			if (run.state !== "exited") {
+				const waitMs = Math.min(60_000, clampPositiveInt(params.waitMs, 30_000));
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				await Promise.race([run.done, new Promise((resolve) => { timer = setTimeout(resolve, waitMs); })]);
+				if (timer) clearTimeout(timer);
+			}
+			return renderManagedRun(run, true);
+		},
+	});
+
+	registerManagedTool({
+		name: "subagentCancel",
+		label: "Cancel Subagent",
+		description: "Request cancellation of a managed child run and return its stopping state. Wait for terminal state before starting a replacement.",
+		parameters: { type: "object", required: ["runId"], properties: { runId: { type: "string" } } },
+		execute(_toolCallId: string, params: { runId: string }) {
+			const run = managedRuns.get(params.runId);
+			if (!run) return toTextResult("Unknown or expired subagent run ID.", { ok: false, error: "unknown_run" });
+			if (run.state !== "exited") {
+				run.state = "stopping";
+				run.controller.abort();
+			}
+			return renderManagedRun(run, true);
 		},
 	});
 }

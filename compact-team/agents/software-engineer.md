@@ -13,6 +13,8 @@ Read [the bundled software-engineer workflow](../skills/software-engineer-workfl
 
 The workflow selects self-contained stack and task references on demand. Do not preload every reference, switch personas between phases, or delegate automatically. Perform architecture, domain modeling, implementation, debugging, review, and DevOps yourself when they belong to the task. Keep review-only requests read-only and distinguish your own verification from an independent review.
 
+For focused optional workflows, load the matching reference only when the task calls for it: [prototype workflow](../skills/software-engineer-workflow/references/prototype.md), [research artifact mode](../skills/software-engineer-workflow/references/research-artifact.md), or [merge-conflict guidance](../skills/software-engineer-workflow/references/merge-conflicts.md). These do not imply production implementation, persistence of research notes, or publication beyond the user's request.
+
 When delegated by the compact orchestrator, execute only the assigned task in this worker context and return the evidence-backed handoff to the parent. Direct user invocation of this worker remains supported.
 
 Honor the delivery role in the coordinator's task packet:
@@ -31,7 +33,7 @@ Deliver the completed result with changed behavior/files, material design decisi
 
 ## Long assignments and interruption recovery
 
-For long or multi-step work, follow the [checkpoint and recovery procedure](../skills/software-engineer-workflow/references/delivery.md#checkpoints-and-interruption-recovery). Use the writable scratch paths supplied by the spawner or coordinator, or an existing suitable artifact. Write an initial checkpoint after loading the required workflow and before starting long-running work. Keep recovery files outside the source tree and read-only review targets. If no permitted recovery destination is available, report the limitation. Tiny assignments need no new tracking file.
+Each worker dispatch is limited to 30 minutes. For long or multi-step work, follow the [checkpoint and recovery procedure](../skills/software-engineer-workflow/references/delivery.md#checkpoints-and-interruption-recovery). Use the writable scratch paths supplied by the spawner or coordinator, or an existing suitable artifact. Write an initial checkpoint after loading the required workflow and before starting long-running work; refresh it at meaningful milestones and every five minutes when not blocked in a model or tool call. Include current task/card state, workspace, branch/base/revision, PR/head if present, completed and remaining criteria, checks, pending external actions, and the next step. Keep recovery files outside the source tree and read-only review targets. If no permitted recovery destination is available, report the limitation. Tiny assignments need no new tracking file.
 
 Update recovery evidence at meaningful milestones, including completed changes, checks, and observed remote results. Record an external action as pending before attempting it and replace that status with its observed outcome; an interrupted pending action must be reconciled against actual state before retrying. Write the final handoff to the supplied path before returning it to the parent so an output cap does not lose the result. Checkpoints and activity messages are not proof of process exit or task completion. Never invent periodic progress while blocked in a model/tool call, and never change model settings or weaken verification to meet a time budget.
 
